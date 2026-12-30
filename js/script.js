@@ -65,6 +65,17 @@ function choisirPige() {
   }
 }
 
+// --- La pige suit le pas saisi à la main ---
+function majPigeSelonPas(){
+  const P=parseFloat(document.getElementById('P').value);
+  const pige=pigesDisponibles.find(p=>p.pas.includes(P));
+  // pas absent du tableau : case vide, la pige théorique sera calculée
+  document.getElementById('w').value=pige?pige.diam:'';
+  document.getElementById('selectPige').value='';
+  document.getElementById('presetM').value='';
+}
+document.getElementById('P').addEventListener('input',majPigeSelonPas);
+
 // --- Ajustement texte fullscreen ---
 function ajusterTailleTexte(el){
   let parentWidth = el.parentElement.offsetWidth - 40;
@@ -95,15 +106,14 @@ function calculer(){
   const P=parseFloat(document.getElementById('P').value);
   const Emax=parseFloat(document.getElementById('Emax').value);
   const Emin=parseFloat(document.getElementById('Emin').value);
-  const nb=parseInt(document.getElementById('nb_pige').value);
   let wInput=document.getElementById('w').value;
   let w; let wAuto=false;
-  if(isNaN(M)||isNaN(P)||isNaN(Emax)||isNaN(Emin)||isNaN(nb)){
+  if(isNaN(M)||isNaN(P)||isNaN(Emax)||isNaN(Emin)){
     alert("Veuillez remplir tous les champs obligatoires !");
     return;
   }
   if(!wInput){ w=calculerPige(); wAuto=true;} else { w=parseFloat(wInput);}
-  const constante=nb*w-0.8660254*P;
+  const constante=3*w-0.8660254*P; // formule 3 piges, filet à 60°
   const Mmax=(Emax+constante).toFixed(3);
   const Mmin=(Emin+constante).toFixed(3);
   let dmajmax=document.getElementById('dmajmax').value;
@@ -115,25 +125,34 @@ function calculer(){
     `<div class="big">Mmax: ${Mmax} mm</div><div class="big">Mmin: ${Mmin} mm</div>
     <strong>Diamètre de fil de pige ≈</strong> ${w} mm ${wAuto?'(calculé automatiquement)':''}<br>
     <strong>Diamètre majeur max ≈</strong> ${dmajmax} mm<br>
-    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm<br>
-    <strong>Nombre de fils de pige :</strong> ${nb}`;
+    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm`;
 
   document.getElementById('MmaxDisplay').innerText="Mmax : "+Mmax+" mm";
   document.getElementById('MminDisplay').innerText="Mmin : "+Mmin+" mm";
   document.getElementById('overlayInfo').innerHTML=
     `<strong>Diamètre de fil de pige ≈</strong> ${w} mm ${wAuto?'(calculé automatiquement)':''}<br>
     <strong>Diamètre majeur max ≈</strong> ${dmajmax} mm<br>
-    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm<br>
-    <strong>Nombre de fils de pige :</strong> ${nb}`;
+    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm`;
 
-  const item={M,P,w,nb,Emax,Emin,dmajmax,dmajmin,Mmax,Mmin,wAuto};
+  const item={M,P,w,Emax,Emin,dmajmax,dmajmin,Mmax,Mmin,wAuto};
   ajouterHistoriqueDOM(item,true);
 }
 
 // --- Historique ---
 function chargerHistorique(){
   const data=JSON.parse(localStorage.getItem('historique'))||[];
-  data.forEach(item=>ajouterHistoriqueDOM(item,false));
+  // anciennes entrées saisies avec un autre nombre que 3 : on les recalcule
+  data.forEach(item=>{
+    if(item.nb!==undefined && item.nb!==3){
+      const c=3*item.w-0.8660254*item.P;
+      item.Mmax=(item.Emax+c).toFixed(3);
+      item.Mmin=(item.Emin+c).toFixed(3);
+    }
+    delete item.nb;
+  });
+  localStorage.setItem('historique',JSON.stringify(data));
+  // du plus ancien au plus récent : prepend place le plus récent en haut
+  [...data].reverse().forEach(item=>ajouterHistoriqueDOM(item,false));
 }
 
 function sauvegarderHistorique(item){
@@ -151,14 +170,14 @@ function supprimerHistorique(){
 
 function supprimerUneEntree(item){
   let data=JSON.parse(localStorage.getItem('historique'))||[];
-  data=data.filter(h=>!(h.M===item.M&&h.P===item.P&&h.w===item.w&&h.nb===item.nb&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin));
+  data=data.filter(h=>!(h.M===item.M&&h.P===item.P&&h.w===item.w&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin));
   localStorage.setItem('historique',JSON.stringify(data));
 }
 
 function ajouterHistoriqueDOM(item,sauvegarder=true){
   const historyDiv=document.getElementById('history');
   const data=JSON.parse(localStorage.getItem('historique'))||[];
-  const existe=data.some(h=>h.M===item.M&&h.P===item.P&&h.w===item.w&&h.nb===item.nb&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin);
+  const existe=data.some(h=>h.M===item.M&&h.P===item.P&&h.w===item.w&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin);
   if(existe && sauvegarder) return;
 
   const entry=document.createElement('div');
@@ -172,7 +191,6 @@ function ajouterHistoriqueDOM(item,sauvegarder=true){
     document.getElementById('M').value=data.M;
     document.getElementById('P').value=data.P;
     document.getElementById('w').value=data.w;
-    document.getElementById('nb_pige').value=data.nb;
     document.getElementById('Emax').value=data.Emax;
     document.getElementById('Emin').value=data.Emin;
     document.getElementById('dmajmax').value=data.dmajmax;
@@ -200,7 +218,8 @@ function resetForm(){
   document.getElementById('dmajmax').value='';
   document.getElementById('dmajmin').value='';
   document.getElementById('w').value='';
-  document.getElementById('nb_pige').value=3;
+  document.getElementById('presetM').value='';
+  document.getElementById('selectPige').value='';
   document.getElementById('result').innerHTML='Entrez les valeurs pour calculer.';
 }
 
@@ -267,7 +286,7 @@ window.addEventListener("resize",()=>{
 // --- Service Worker ---
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('/service-worker.js')
+    navigator.serviceWorker.register('service-worker.js')
       .then(reg => console.log('Service Worker enregistré:', reg))
       .catch(err => console.error('Erreur SW:', err));
   });
