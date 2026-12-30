@@ -1,307 +1,321 @@
+// Les filetages, les tolérances et les piges sont dans filetages.js
+
+// --- Outils ---
+const el = id => document.getElementById(id);
+const nombre = id => parseFloat(el(id).value);
+const mm = n => Number(n.toFixed(3));
+// '1 1/4' -> 1.25
+const pouces = t => t.split(' ').reduce((s,x)=>{ const [a,b]=x.split('/'); return s+a/(b||1); },0);
+const lireHistorique = () => JSON.parse(localStorage.getItem('historique')) || [];
+const ecrireHistorique = data => localStorage.setItem('historique',JSON.stringify(data));
+
+// --- Géométrie du filet ---
+// kw et kp : mesure sur 3 piges M = E + kw × w - kp × P
+// ideal : pige idéale / P ; wmin et wmax : limites / P (appui sur les flancs, pige qui dépasse du filet)
+const PROFILS = {
+  60:{kw:3, kp:0.8660254, ideal:0.57735, wmin:0.53, wmax:1},
+  55:{kw:3.16568, kp:0.960491, ideal:0.56369, wmin:0.55, wmax:0.85},
+};
+
+// --- Cotes selon la norme ---
+// Métrique, axe 6g (ISO 965-1). Sans tolérance connue pour ce diamètre et ce pas : null
+function cotesMetrique(d,p){
+  const t=TOLERANCES_METRIQUES[p];
+  const plage=TOLERANCES_FLANCS.find(([a,b])=>d>a && d<=b);
+  const td2=plage && plage[2][p];
+  if(!t || !td2) return null;
+  const dmajmax=d-t[0]/1000, Emax=dmajmax-0.649519*p;
+  return {dmajmax, dmajmin:dmajmax-t[1]/1000, Emax, Emin:Emax-td2/1000};
+}
+// Whitworth, vis classe moyenne (BS 84, formules en pouces)
+function cotesWhitworth(d,filets){
+  const D=d/25.4, p=1/filets;
+  const T=0.002*Math.cbrt(D)+0.003*Math.sqrt(D)+0.005*Math.sqrt(p);
+  const dmajmax=d-(D<=0.75+1e-9 ? 0.3*T*25.4 : 0), Emax=dmajmax-0.640327*p*25.4;
+  return {dmajmax, dmajmin:dmajmax-(T+0.01*Math.sqrt(p))*25.4, Emax, Emin:Emax-T*25.4};
+}
+// Gaz G (ISO 228-1) : la tolérance sur flancs est moitié plus petite en classe A
+function cotesGaz(d,filets,tol,classe){
+  const Emax=d-0.640327*25.4/filets;
+  return {dmajmax:d, dmajmin:d-tol, Emax, Emin:Emax-(classe==='A' ? tol/2 : tol)};
+}
+
+// --- Choix de la pige ---
+const pigeValable = (w,p,profil) => w>=PROFILS[profil].wmin*p && w<=PROFILS[profil].wmax*p;
+const pigesValables = (p,profil) => PIGES.filter(([,w])=>pigeValable(w,p,profil));
+// Votre tableau d'abord ; sinon la pige valable la plus proche de l'idéale
+function pigeConseillee(p,profil){
+  const duTableau=profil==60 && PIGES.find(x=>x[2].includes(p));
+  if(duTableau) return duTableau;
+  const ecart=x=>Math.abs(x[1]-PROFILS[profil].ideal*p);
+  return pigesValables(p,profil).sort((a,b)=>ecart(a)-ecart(b))[0];
+}
+
+// --- Les séries de filetages ---
+const metrique = (d,p,fin) => ({nom:`M${d}${fin ? ' x '+p : ''}`, detail:fin ? '' : ` - pas ${p}`, profil:60, d, p, cotes:cotesMetrique(d,p)});
+const anglais = (nom,d,filets,cotes) => ({nom, detail:` - ${filets} filets/pouce`, profil:55, d, p:25.4/filets, filets, cotes});
+const whitworth = suffixe => ([t,filets]) => anglais(`${t}" ${suffixe}`,pouces(t)*25.4,filets,cotesWhitworth(pouces(t)*25.4,filets));
+const gaz = classe => ([t,filets,d,tol]) => anglais(`G ${t}" ${classe}`,d,filets,cotesGaz(d,filets,tol,classe));
+const series = {
+  M:   ['Métrique pas normal (M)', METRIQUE_NORMAL.map(([d,p])=>metrique(d,p))],
+  MF:  ['Métrique pas fin (MF)', METRIQUE_FIN.flatMap(([d,tous])=>tous.map(p=>metrique(d,p,true)))],
+  BSW: ['Whitworth normal (BSW)', WHITWORTH_NORMAL.map(whitworth('BSW'))],
+  BSF: ['Whitworth fin (BSF)', WHITWORTH_FIN.map(whitworth('BSF'))],
+  GA:  ['Gaz G / BSP - classe A', GAZ.map(gaz('A'))],
+  GB:  ['Gaz G / BSP - classe B', GAZ.map(gaz('B'))],
+};
+// Sans pige assez petite ou assez grosse, le filetage n'est pas proposé
+Object.values(series).forEach(s=>{ s[1]=s[1].filter(f=>f.cotes && pigeConseillee(f.p,f.profil)); });
+
+let choisi=null; // filetage pris dans la liste, null en saisie à la main
+
 // --- Onglets ---
 function ouvrirOnglet(evt, nomOnglet){
-  const tabcontent = document.getElementsByClassName("tabcontent");
-  for (let i=0;i<tabcontent.length;i++) tabcontent[i].style.display="none";
-  const tablinks = document.getElementsByClassName("tablink");
-  for (let i=0;i<tablinks.length;i++) tablinks[i].classList.remove("active");
-  document.getElementById(nomOnglet).style.display="block";
-  evt.currentTarget.classList.add("active");
+  document.querySelectorAll('.tabcontent').forEach(t=>t.style.display='none');
+  document.querySelectorAll('.tablink').forEach(b=>b.classList.remove('active'));
+  el(nomOnglet).style.display='block';
+  evt.currentTarget.classList.add('active');
 }
 
-// --- Liste des piges ---
-const pigesDisponibles = [
-  {nom:"0.018", diam:0.454, pas:[0.5,0.6,0.7,0.75]},
-  {nom:"0.024", diam:0.606, pas:[0.8,1]},
-  {nom:"0.029", diam:0.734, pas:[1.25]},
-  {nom:"0.032", diam:0.808, pas:[]},
-  {nom:"0.040", diam:1.012, pas:[1.5,1.75]},
-  {nom:"0.045", diam:1.140, pas:[2]},
-  {nom:"0.055", diam:1.397, pas:[2.5]},
-  {nom:"0.063", diam:1.600, pas:[3]},
-  {nom:"0.072", diam:1.826, pas:[]},
-  {nom:"0.081", diam:2.056, pas:[3.5]},
-  {nom:"0.092", diam:2.336, pas:[4]},
-  {nom:"0.108", diam:2.742, pas:[4.5,5]},
-  {nom:"0.120", diam:3.048, pas:[5.5]},
-  {nom:"0.127", diam:3.228, pas:[6]},
-  {nom:"0.143", diam:3.629, pas:[]},
-  {nom:"0.185", diam:4.696, pas:[]}
-];
+// --- Saisie ---
+// Pas exact : 25,4 / filets par pouce est plus précis que la case arrondie
+const pasSaisi = () => el('profil').value==='55' && nombre('filets')>0 ? 25.4/nombre('filets') : nombre('P');
 
-function afficherListePiges(){
-  const ul = document.getElementById("listePiges");
-  ul.innerHTML="";
-  pigesDisponibles.forEach(p=>{
-    const li = document.createElement("li");
-    li.innerHTML = `
-      <div class="pige-nom">Pige ${p.nom} - Diamètre: ${p.diam} mm</div>
-      <div class="pige-pas">
-        <span class="label">Pas de:</span>
-        <span class="values">${p.pas.length ? p.pas.join(' / ') : 'N/A'}</span>
-      </div>
-    `;
-    ul.appendChild(li);
-  });
+function remplirTailles(){
+  el('taille').innerHTML='<option value="">-- Sélectionner --</option>';
+  series[el('serie').value][1].forEach(f=>el('taille').add(new Option(f.nom+f.detail,f.nom)));
 }
 
-// --- Remplir select pige ---
-function remplirSelectPige() {
-  const select = document.getElementById("selectPige");
-  select.innerHTML = '<option value="">-- Choisir dans la liste --</option>';
-  pigesDisponibles.forEach(p => {
-    p.pas.forEach(pas => {
-      const opt = document.createElement("option");
-      opt.dataset.pas = pas;
-      opt.value = p.diam; // valeur réelle utilisée pour le calcul
-      opt.textContent = `Pige ${p.nom} - Diamètre: ${p.diam} mm → Pas ${pas}`;
-      select.appendChild(opt);
-    });
-  });
+function adapterProfil(){
+  const p=el('profil').value;
+  el('zoneFilets').style.display=p==='55' ? 'block' : 'none';
+  el('btnPige').textContent=`Calculer la pige (W = ${PROFILS[p].ideal.toFixed(5).replace('.',',')} × P)`;
 }
 
-function choisirPige() {
-  const valeur = document.getElementById("selectPige").value;
-  if (valeur) {
-    document.getElementById("w").value = valeur;
-  }
+function mettreCotes(cotes){
+  ['dmajmax','dmajmin','Emax','Emin'].forEach(id=>el(id).value=cotes ? mm(cotes[id]) : '');
 }
 
-// --- Affiche dans la liste déroulante la pige qui correspond au pas et au diamètre ---
-function synchroniserListePige(){
-  const P=parseFloat(document.getElementById('P').value);
-  const w=parseFloat(document.getElementById('w').value);
-  const select=document.getElementById('selectPige');
-  // sans correspondance : index 0, "-- Choisir dans la liste --"
-  select.selectedIndex=Math.max(0,[...select.options].findIndex(o=>
-    o.value && parseFloat(o.dataset.pas)===P && parseFloat(o.value)===w));
-}
-
-// --- La pige suit le pas saisi à la main ---
-function majPigeSelonPas(){
-  const P=parseFloat(document.getElementById('P').value);
-  const pige=pigesDisponibles.find(p=>p.pas.includes(P));
-  // pas absent du tableau : case vide, la pige théorique sera calculée
-  document.getElementById('w').value=pige?pige.diam:'';
+// Liste des piges utilisables pour ce pas, avec la conseillée déjà choisie
+function mettrePige(){
+  const p=pasSaisi(), conseil=p>0 && pigeConseillee(p,el('profil').value);
+  remplirSelectPige();
+  el('w').value=conseil ? conseil[1] : '';
   synchroniserListePige();
-  document.getElementById('presetM').value='';
 }
-document.getElementById('P').addEventListener('input',majPigeSelonPas);
+function remplirSelectPige(){
+  const p=pasSaisi(), profil=el('profil').value, conseil=p>0 && pigeConseillee(p,profil);
+  const liste=p>0 ? PIGES.filter(x=>x===conseil || pigeValable(x[1],p,profil)) : PIGES;
+  el('selectPige').innerHTML=`<option value="">${liste.length ? '-- Choisir dans la liste --' : '-- Aucune pige pour ce pas --'}</option>`;
+  liste.forEach(x=>el('selectPige').add(new Option(`Pige ${x[0]} - ${x[1]} mm${x===conseil ? ' (conseillée)' : ''}`,x[1])));
+}
+function synchroniserListePige(){
+  const w=nombre('w');
+  el('selectPige').selectedIndex=Math.max(0,[...el('selectPige').options].findIndex(o=>o.value && Number(o.value)===w));
+}
+function choisirPige(){
+  if(el('selectPige').value) el('w').value=el('selectPige').value;
+  effacerResultat();
+}
 
-// --- Ajustement texte fullscreen ---
-function ajusterTailleTexte(el){
-  let parentWidth = el.parentElement.offsetWidth - 40;
-  let fontSize=10; el.style.fontSize = fontSize + "px";
-  while(el.scrollWidth < parentWidth && fontSize < 500){
-    fontSize+=2; el.style.fontSize = fontSize+"px";
-  }
-  if(el.scrollWidth > parentWidth){
-    fontSize -=2; el.style.fontSize = fontSize+"px";
-  }
+function appliquerTaille(){
+  choisi=series[el('serie').value][1].find(f=>f.nom===el('taille').value) || null;
+  if(!choisi) return;
+  el('profil').value=choisi.profil;
+  adapterProfil();
+  el('M').value=mm(choisi.d);
+  el('filets').value=choisi.filets || '';
+  el('P').value=mm(choisi.p);
+  mettreCotes(choisi.cotes);
+  mettrePige();
+  el('aideNorme').textContent='Cotes de la norme, modifiables.';
+  effacerResultat();
+}
+
+// Diamètre, pas ou forme changés à la main : tout est recalculé, rien ne reste de l'ancien filetage
+function saisieManuelle(){
+  choisi=null;
+  el('taille').value='';
+  const d=nombre('M'), p=pasSaisi(), w=el('profil').value==='55';
+  const complet=d>0 && p>0;
+  const cotes=complet && p<d/2 ? (w ? cotesWhitworth(d,25.4/p) : cotesMetrique(d,p)) : null;
+  mettreCotes(cotes);
+  mettrePige();
+  el('aideNorme').textContent=!complet ? '' : cotes
+    ? `Cotes calculées selon la norme (${w ? 'BS 84, classe moyenne' : 'ISO, 6g'}), modifiables.`
+    : 'Pas de tolérance en base pour ce diamètre et ce pas : entrez Emax et Emin.';
+  effacerResultat();
 }
 
 // --- Calcul pige ---
 function calculerPige(){
-  const P=parseFloat(document.getElementById('P').value);
-  if(isNaN(P)){
-    alert("Veuillez renseigner le pas P avant de calculer la pige.");
+  const p=pasSaisi();
+  if(!(p>0)){
+    alert('Veuillez renseigner le pas P avant de calculer la pige.');
     return;
   }
-  const w=(0.57735*P).toFixed(3);
-  document.getElementById('w').value=w;
+  el('w').value=(PROFILS[el('profil').value].ideal*p).toFixed(3);
   synchroniserListePige();
-  return parseFloat(w);
+  effacerResultat();
 }
 
 // --- Calcul principal ---
 function calculer(){
-  const M=parseFloat(document.getElementById('M').value);
-  const P=parseFloat(document.getElementById('P').value);
-  const Emax=parseFloat(document.getElementById('Emax').value);
-  const Emin=parseFloat(document.getElementById('Emin').value);
-  let wInput=document.getElementById('w').value;
-  let w; let wAuto=false;
-  if(isNaN(M)||isNaN(P)||isNaN(Emax)||isNaN(Emin)){
-    alert("Veuillez remplir tous les champs obligatoires !");
+  const M=nombre('M'), P=pasSaisi(), Emax=nombre('Emax'), Emin=nombre('Emin');
+  const profil=el('profil').value;
+  if(!(M>0)||!(P>0)||isNaN(Emax)||isNaN(Emin)){
+    alert('Veuillez remplir tous les champs obligatoires !');
     return;
   }
-  if(!wInput){ w=calculerPige(); wAuto=true;} else { w=parseFloat(wInput);}
-  const constante=3*w-0.8660254*P; // formule 3 piges, filet à 60°
-  const Mmax=(Emax+constante).toFixed(3);
-  const Mmin=(Emin+constante).toFixed(3);
-  let dmajmax=document.getElementById('dmajmax').value;
-  let dmajmin=document.getElementById('dmajmin').value;
-  dmajmax=dmajmax?parseFloat(dmajmax).toFixed(3):M.toFixed(3);
-  dmajmin=dmajmin?parseFloat(dmajmin).toFixed(3):(M-0.072).toFixed(3);
+  if(Emin>Emax){
+    alert('Emin est plus grand que Emax.');
+    return;
+  }
+  const wAuto=!(nombre('w')>0);
+  if(wAuto) calculerPige();
+  const w=nombre('w'), k=PROFILS[profil];
+  const constante=k.kw*w-k.kp*P;
+  const Mmax=(Emax+constante).toFixed(3), Mmin=(Emin+constante).toFixed(3);
+  const dmajmax=nombre('dmajmax'), dmajmin=nombre('dmajmin');
+  const filets=profil==='55' ? Number((25.4/P).toFixed(2)) : undefined;
+  const nom=choisi ? choisi.nom : profil==='55' ? `Ø${M} W ${filets} f/p` : `M${M} P: ${P}`;
 
-  document.getElementById('result').innerHTML=
-    `<div class="big">Mmax: ${Mmax} mm</div><div class="big">Mmin: ${Mmin} mm</div>
+  const cote=n=>isNaN(n) ? 'non renseigné' : n.toFixed(3)+' mm';
+  const details=`<strong>${nom}</strong><br>
     <strong>Diamètre de fil de pige ≈</strong> ${w} mm ${wAuto?'(calculé automatiquement)':''}<br>
-    <strong>Diamètre majeur max ≈</strong> ${dmajmax} mm<br>
-    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm`;
+    <strong>Diamètre majeur max ≈</strong> ${cote(dmajmax)}<br>
+    <strong>Diamètre majeur min ≈</strong> ${cote(dmajmin)}`;
+  const alerte=pigeValable(w,P,profil) ? '' : `<div class="alerte">Cette pige est trop ${w<k.ideal*P ? 'petite' : 'grosse'} pour ce pas : la mesure risque d'être fausse.</div>`;
+  el('result').innerHTML=`<div class="big">Mmax: ${Mmax} mm</div><div class="big">Mmin: ${Mmin} mm</div>${details}${alerte}`;
+  el('MmaxDisplay').innerText='Mmax : '+Mmax+' mm';
+  el('MminDisplay').innerText='Mmin : '+Mmin+' mm';
+  el('overlayInfo').innerHTML=details+alerte;
 
-  document.getElementById('MmaxDisplay').innerText="Mmax : "+Mmax+" mm";
-  document.getElementById('MminDisplay').innerText="Mmin : "+Mmin+" mm";
-  document.getElementById('overlayInfo').innerHTML=
-    `<strong>Diamètre de fil de pige ≈</strong> ${w} mm ${wAuto?'(calculé automatiquement)':''}<br>
-    <strong>Diamètre majeur max ≈</strong> ${dmajmax} mm<br>
-    <strong>Diamètre majeur min ≈</strong> ${dmajmin} mm`;
+  const vide=n=>isNaN(n) ? '' : n;
+  const item={nom,profil,filets,M,P:mm(P),w,Emax,Emin,dmajmax:vide(dmajmax),dmajmin:vide(dmajmin),Mmax,Mmin,wAuto,
+              serie:choisi ? el('serie').value : undefined};
+  const texte=texteHistorique(item);
+  const data=lireHistorique();
+  if(!data.some(h=>texteHistorique(h)===texte && h.dmajmax==item.dmajmax && h.dmajmin==item.dmajmin)){
+    data.unshift(item); // le plus récent en haut
+    ecrireHistorique(data);
+    afficherHistorique();
+  }
+}
 
-  const item={M,P,w,Emax,Emin,dmajmax,dmajmin,Mmax,Mmin,wAuto};
-  ajouterHistoriqueDOM(item,true);
+// Évite de laisser à l'écran le résultat d'anciennes valeurs
+function effacerResultat(){
+  el('result').innerHTML='Entrez les valeurs pour calculer.';
+  el('MmaxDisplay').innerText='';
+  el('MminDisplay').innerText='';
 }
 
 // --- Historique ---
-function chargerHistorique(){
-  const data=JSON.parse(localStorage.getItem('historique'))||[];
-  // anciennes entrées saisies avec un autre nombre que 3 : on les recalcule
-  data.forEach(item=>{
-    if(item.nb!==undefined && item.nb!==3){
-      const c=3*item.w-0.8660254*item.P;
-      item.Mmax=(item.Emax+c).toFixed(3);
-      item.Mmin=(item.Emin+c).toFixed(3);
-    }
-    delete item.nb;
-  });
-  localStorage.setItem('historique',JSON.stringify(data));
-  // du plus ancien au plus récent : prepend place le plus récent en haut
-  [...data].reverse().forEach(item=>ajouterHistoriqueDOM(item,false));
+const texteHistorique = h => `${h.nom || `M${h.M} P: ${h.P}`} → w≈ ${h.w} ${h.wAuto?'(auto)':''} | Mmax: ${h.Mmax} / Mmin: ${h.Mmin}`;
+
+function rappeler(h){
+  choisi=null;
+  if(h.serie && series[h.serie]){
+    el('serie').value=h.serie;
+    remplirTailles();
+    el('taille').value=h.nom;
+    choisi=series[h.serie][1].find(f=>f.nom===h.nom) || null;
+  }else el('taille').value='';
+  el('profil').value=h.profil || '60'; // les anciennes lignes sont toutes en 60°
+  adapterProfil();
+  el('filets').value=h.filets || '';
+  ['M','P','Emax','Emin','dmajmax','dmajmin'].forEach(id=>el(id).value=h[id]);
+  remplirSelectPige();
+  el('w').value=h.w;
+  synchroniserListePige();
+  el('aideNorme').textContent="Cotes reprises de l'historique.";
+  calculer();
 }
 
-function sauvegarderHistorique(item){
-  const data=JSON.parse(localStorage.getItem('historique'))||[];
-  data.unshift(item);
-  localStorage.setItem('historique',JSON.stringify(data));
+function afficherHistorique(){
+  const zone=el('history');
+  zone.innerHTML='';
+  lireHistorique().forEach((item,i)=>{
+    const ligne=document.createElement('div');
+    const texte=document.createElement('span');
+    texte.className='entry-text';
+    texte.textContent=texteHistorique(item);
+    texte.onclick=()=>rappeler(item);
+    const suppr=document.createElement('span');
+    suppr.className='delete-btn';
+    suppr.textContent='❌';
+    suppr.onclick=()=>{ const d=lireHistorique(); d.splice(i,1); ecrireHistorique(d); afficherHistorique(); };
+    ligne.append(texte,suppr);
+    zone.appendChild(ligne);
+  });
 }
 
 function supprimerHistorique(){
-  if(confirm("Supprimer tout l'historique ?")){
-    localStorage.removeItem('historique');
-    document.getElementById('history').innerHTML='';
-  }
-}
-
-function supprimerUneEntree(item){
-  let data=JSON.parse(localStorage.getItem('historique'))||[];
-  data=data.filter(h=>!(h.M===item.M&&h.P===item.P&&h.w===item.w&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin));
-  localStorage.setItem('historique',JSON.stringify(data));
-}
-
-function ajouterHistoriqueDOM(item,sauvegarder=true){
-  const historyDiv=document.getElementById('history');
-  const data=JSON.parse(localStorage.getItem('historique'))||[];
-  const existe=data.some(h=>h.M===item.M&&h.P===item.P&&h.w===item.w&&h.Emax===item.Emax&&h.Emin===item.Emin&&h.dmajmax===item.dmajmax&&h.dmajmin===item.dmajmin);
-  if(existe && sauvegarder) return;
-
-  const entry=document.createElement('div');
-  entry.dataset.info=JSON.stringify(item);
-
-  const textSpan=document.createElement('span');
-  textSpan.className='entry-text';
-  textSpan.innerHTML=`M${item.M} P: ${item.P} → w≈ ${item.w} ${item.wAuto?'(auto)':''} | Mmax: ${item.Mmax} / Mmin: ${item.Mmin}`;
-  textSpan.onclick=function(){
-    const data=JSON.parse(entry.dataset.info);
-    document.getElementById('M').value=data.M;
-    document.getElementById('P').value=data.P;
-    document.getElementById('w').value=data.w;
-    document.getElementById('Emax').value=data.Emax;
-    document.getElementById('Emin').value=data.Emin;
-    document.getElementById('dmajmax').value=data.dmajmax;
-    document.getElementById('dmajmin').value=data.dmajmin;
-    synchroniserListePige();
-    calculer();
-  };
-
-  const deleteBtn=document.createElement('span');
-  deleteBtn.innerHTML="❌";
-  deleteBtn.className="delete-btn";
-  deleteBtn.onclick=function(e){e.stopPropagation(); supprimerUneEntree(item); entry.remove();}
-
-  entry.appendChild(textSpan);
-  entry.appendChild(deleteBtn);
-  historyDiv.prepend(entry);
-  if(sauvegarder) sauvegarderHistorique(item);
+  localStorage.removeItem('historique');
+  afficherHistorique();
 }
 
 // --- Reset ---
 function resetForm(){
-  document.getElementById('M').value='';
-  document.getElementById('P').value='';
-  document.getElementById('Emax').value='';
-  document.getElementById('Emin').value='';
-  document.getElementById('dmajmax').value='';
-  document.getElementById('dmajmin').value='';
-  document.getElementById('w').value='';
-  document.getElementById('presetM').value='';
-  document.getElementById('selectPige').value='';
-  document.getElementById('result').innerHTML='Entrez les valeurs pour calculer.';
+  ['taille','M','filets','P','w'].forEach(id=>el(id).value='');
+  saisieManuelle();
 }
 
-// --- Fullscreen ---
-function fermerResult(){
-  const fs=document.getElementById('fullscreenResult');
-  fs.style.opacity=1;
-  const fadeOut=setInterval(()=>{
-    fs.style.opacity-=0.05;
-    if(fs.style.opacity<=0){
-      fs.style.display='none';
-      clearInterval(fadeOut);
-    }
-  },15);
+// --- Liste des piges ---
+function afficherListePiges(){
+  const filets=[...new Set([...WHITWORTH_NORMAL,...WHITWORTH_FIN,...GAZ].map(x=>x[1]))].sort((a,b)=>b-a);
+  PIGES.forEach(x=>{
+    const f=filets.filter(n=>pigeConseillee(25.4/n,55)===x);
+    const li=document.createElement('li');
+    li.innerHTML=`<div class="pige-nom">Pige ${x[0]} - Diamètre: ${x[1]} mm</div>
+      <div class="pige-pas"><span class="label">Pas de:</span><span class="values">${x[2].join(' / ') || 'N/A'}</span></div>
+      ${f.length ? `<div class="pige-pas"><span class="label">Whitworth:</span><span class="values">${f.join(' / ')} filets/pouce</span></div>` : ''}`;
+    el('listePiges').appendChild(li);
+  });
 }
 
-// --- Presets ---
-const presets = {
-  "M6":  {M:6,P:1,dmajmax:5.974,dmajmin:5.794,Emax:5.324,Emin:5.212,W:0.606},
-  "M8":  {M:8,P:1.25,dmajmax:7.972,dmajmin:7.760,Emax:7.160,Emin:7.042,W:0.734},
-  "M10": {M:10,P:1.5,dmajmax:9.968,dmajmin:9.732,Emax:8.994,Emin:8.862,W:1.012},
-  "M12": {M:12,P:1.75,dmajmax:11.966,dmajmin:11.701,Emax:10.829,Emin:10.679,W:1.012},
-  "M14": {M:14,P:2,dmajmax:13.962,dmajmin:13.682,Emax:12.663,Emin:12.503,W:1.140},
-  "M16": {M:16,P:2,dmajmax:15.962,dmajmin:15.682,Emax:14.663,Emin:14.503,W:1.140},
-  "M20": {M:20,P:2.5,dmajmax:19.958,dmajmin:19.623,Emax:18.334,Emin:18.164,W:1.397},
+// --- Plein écran ---
+function ajusterTailleTexte(e){
+  const largeur=e.parentElement.offsetWidth-40;
+  let taille=10;
+  e.style.fontSize=taille+'px';
+  while(e.scrollWidth<largeur && taille<500){ taille+=2; e.style.fontSize=taille+'px'; }
+  if(e.scrollWidth>largeur) e.style.fontSize=(taille-2)+'px';
+}
+function ajusterResultat(){
+  ajusterTailleTexte(el('MmaxDisplay'));
+  ajusterTailleTexte(el('MminDisplay'));
+}
+el('result').onclick=function(){
+  if(!el('MmaxDisplay').innerText) return;
+  el('fullscreenResult').style.display='flex';
+  ajusterResultat();
 };
-
-function appliquerPreset(){
-  const presetKey=document.getElementById('presetM').value;
-  if(presetKey && presets[presetKey]){
-    const p=presets[presetKey];
-    document.getElementById('M').value=p.M;
-    document.getElementById('P').value=p.P;
-    document.getElementById('dmajmax').value=p.dmajmax;
-    document.getElementById('dmajmin').value=p.dmajmin;
-    document.getElementById('Emax').value=p.Emax;
-    document.getElementById('Emin').value=p.Emin;
-    document.getElementById('w').value=p.W;
-    synchroniserListePige();
-  }
+function fermerResult(){
+  el('fullscreenResult').style.display='none';
 }
-
-// --- Fullscreen result click ---
-document.getElementById('result').onclick=function(){
-  const fs=document.getElementById('fullscreenResult');
-  fs.style.display='flex';
-  fs.style.opacity=1;
-  setTimeout(()=>{
-    ajusterTailleTexte(document.getElementById("MmaxDisplay"));
-    ajusterTailleTexte(document.getElementById("MminDisplay"));
-  },50);
-}
-
-// --- Initialisation ---
-window.onload=function(){
-  chargerHistorique();
-  afficherListePiges();
-  remplirSelectPige(); // <-- ajouté pour la liste déroulante
-}
-window.addEventListener("resize",()=>{
-  ajusterTailleTexte(document.getElementById("MmaxDisplay"));
-  ajusterTailleTexte(document.getElementById("MminDisplay"));
+window.addEventListener('resize',()=>{
+  if(el('fullscreenResult').style.display==='flex') ajusterResultat();
 });
 
-// --- Service Worker ---
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('service-worker.js')
-      .then(reg => console.log('Service Worker enregistré:', reg))
-      .catch(err => console.error('Erreur SW:', err));
-  });
+// --- Démarrage ---
+Object.entries(series).forEach(([cle,s])=>el('serie').add(new Option(s[0],cle)));
+el('serie').onchange=()=>{ remplirTailles(); resetForm(); };
+el('taille').onchange=appliquerTaille;
+el('profil').onchange=()=>{ adapterProfil(); el('filets').value=''; saisieManuelle(); };
+el('M').oninput=saisieManuelle;
+el('P').oninput=()=>{ el('filets').value=''; saisieManuelle(); };
+el('filets').oninput=()=>{ el('P').value=nombre('filets')>0 ? mm(25.4/nombre('filets')) : ''; saisieManuelle(); };
+['dmajmax','dmajmin','Emax','Emin'].forEach(id=>el(id).oninput=effacerResultat);
+el('w').oninput=()=>{ synchroniserListePige(); effacerResultat(); };
+remplirTailles();
+adapterProfil();
+remplirSelectPige();
+effacerResultat();
+afficherListePiges();
+afficherHistorique();
+
+// --- Mode hors ligne ---
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('service-worker.js').catch(err=>console.error('Erreur SW:',err));
 }

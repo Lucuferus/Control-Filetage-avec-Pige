@@ -1,6 +1,6 @@
 {
   "name": "Calcul Filetage & Pige",
-  "short_name": "Filetage",
+  "short_name": "Contrôle",
   "description": "Calcul de filetage et pige avec historique persistant.",
   "start_url": "./index.html",
   "display": "standalone",

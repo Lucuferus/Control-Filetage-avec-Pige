@@ -255,3 +255,17 @@ input:disabled {
   word-break: break-word;
   margin-left: 5px;
 }
+
+.aide {
+  font-size: 15px;
+  color: #555;
+  margin: 2px 0 8px;
+  line-height: 1.4;
+}
+
+.alerte {
+  margin-top: 10px;
+  color: #d32f2f;
+  font-weight: bold;
+  font-size: 16px;
+}

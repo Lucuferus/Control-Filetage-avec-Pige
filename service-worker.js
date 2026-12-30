@@ -1,8 +1,9 @@
-const CACHE_NAME = 'calcul-filetage-cache-v2';
+const CACHE_NAME = 'calcul-filetage-cache-v3';
 const urlsToCache = [
   './',
   './index.html',
   './css/style.css',
+  './js/filetages.js',
   './js/script.js',
   './manifest.json',
   './icons/icon-192.png',
