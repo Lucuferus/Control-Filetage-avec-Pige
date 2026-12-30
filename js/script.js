@@ -51,6 +51,7 @@ function remplirSelectPige() {
   pigesDisponibles.forEach(p => {
     p.pas.forEach(pas => {
       const opt = document.createElement("option");
+      opt.dataset.pas = pas;
       opt.value = p.diam; // valeur réelle utilisée pour le calcul
       opt.textContent = `Pige ${p.nom} - Diamètre: ${p.diam} mm → Pas ${pas}`;
       select.appendChild(opt);
@@ -65,13 +66,23 @@ function choisirPige() {
   }
 }
 
+// --- Affiche dans la liste déroulante la pige qui correspond au pas et au diamètre ---
+function synchroniserListePige(){
+  const P=parseFloat(document.getElementById('P').value);
+  const w=parseFloat(document.getElementById('w').value);
+  const select=document.getElementById('selectPige');
+  // sans correspondance : index 0, "-- Choisir dans la liste --"
+  select.selectedIndex=Math.max(0,[...select.options].findIndex(o=>
+    o.value && parseFloat(o.dataset.pas)===P && parseFloat(o.value)===w));
+}
+
 // --- La pige suit le pas saisi à la main ---
 function majPigeSelonPas(){
   const P=parseFloat(document.getElementById('P').value);
   const pige=pigesDisponibles.find(p=>p.pas.includes(P));
   // pas absent du tableau : case vide, la pige théorique sera calculée
   document.getElementById('w').value=pige?pige.diam:'';
-  document.getElementById('selectPige').value='';
+  synchroniserListePige();
   document.getElementById('presetM').value='';
 }
 document.getElementById('P').addEventListener('input',majPigeSelonPas);
@@ -97,6 +108,7 @@ function calculerPige(){
   }
   const w=(0.57735*P).toFixed(3);
   document.getElementById('w').value=w;
+  synchroniserListePige();
   return parseFloat(w);
 }
 
@@ -195,6 +207,7 @@ function ajouterHistoriqueDOM(item,sauvegarder=true){
     document.getElementById('Emin').value=data.Emin;
     document.getElementById('dmajmax').value=data.dmajmax;
     document.getElementById('dmajmin').value=data.dmajmin;
+    synchroniserListePige();
     calculer();
   };
 
@@ -258,6 +271,7 @@ function appliquerPreset(){
     document.getElementById('Emax').value=p.Emax;
     document.getElementById('Emin').value=p.Emin;
     document.getElementById('w').value=p.W;
+    synchroniserListePige();
   }
 }
 
