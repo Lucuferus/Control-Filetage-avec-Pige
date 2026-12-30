@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calcul-filetage-cache-v1';
+const CACHE_NAME = 'calcul-filetage-cache-v2';
 const urlsToCache = [
   './',
   './index.html',
@@ -13,27 +13,37 @@ const urlsToCache = [
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(urlsToCache))
+      .then(cache => cache.addAll(urlsToCache.map(u => new Request(u, {cache: 'reload'}))))
+      .then(() => self.skipWaiting())
   );
 });
 
 // Activation et nettoyage des anciennes versions
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.filter(name => name !== CACHE_NAME)
-                  .map(name => caches.delete(name))
-      );
-    })
+    caches.keys()
+      .then(names => Promise.all(
+        names.filter(n => n.startsWith('calcul-filetage-') && n !== CACHE_NAME)
+             .map(n => caches.delete(n))
+      ))
+      .then(() => self.clients.claim())
   );
 });
 
-// Interception des requêtes et réponse depuis cache si disponible
+// Réseau d'abord (pour recevoir les mises à jour), cache si hors ligne
 self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   event.respondWith(
-    caches.match(event.request)
-      .then(response => response || fetch(event.request))
-      .catch(() => caches.match('./index.html'))
+    fetch(req, {cache: 'no-cache'})
+      .then(res => {
+        if (res.ok) {
+          const copy = res.clone();
+          event.waitUntil(caches.open(CACHE_NAME).then(c => c.put(req, copy)));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req, {ignoreSearch: true})
+        .then(r => r || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
   );
 });
